@@ -502,8 +502,33 @@ impl Session {
             })
             .unwrap_or(0);
 
+        // Diagnostic-only traversal of both retained roots. One accounting pass
+        // avoids charging shared canonical/provider payload allocations twice.
+        let mut capacity = jcode_message_types::content_capacity::ContentCapacityAccounting::new();
+        capacity.record_vec_allocation(&self.messages);
+        capacity.record_vec_allocation(&self.provider_messages_cache);
+        for message in &self.messages {
+            capacity.record_shared(&message.content);
+        }
+        for message in &self.provider_messages_cache {
+            capacity.record_shared(&message.content);
+        }
+        let capacity = capacity.finish();
+
         serde_json::json!({
             "session_id": self.id,
+            "retained_transcript_capacity": {
+                "scope": "canonical messages and provider message cache, shared backing counted once",
+                "known_heap_bytes": capacity.known_heap_bytes(),
+                "string_len_bytes": capacity.string_len_bytes,
+                "string_capacity_bytes": capacity.string_capacity_bytes,
+                "vec_capacity_bytes": capacity.vec_capacity_bytes,
+                "shared_backings": capacity.shared_backings,
+                "shared_references": capacity.shared_references,
+                "json_object_entries": capacity.json_object_entries,
+                "is_lower_bound": true,
+                "excluded_overhead": "JSON map nodes/buckets, Arc headers, allocator metadata/rounding/fragmentation, and non-content message fields",
+            },
             "messages": {
                 "count": self.messages.len(),
                 "json_bytes": session_message_json_bytes,
@@ -1278,32 +1303,7 @@ request in this new forked session, using the inherited conversation only as con
             compaction.summary_text = crate::message::redact_secrets(&compaction.summary_text);
         }
         for msg in &mut redacted.messages {
-            for block in &mut msg.content {
-                match block {
-                    ContentBlock::Text { text, .. }
-                    | ContentBlock::Reasoning { text }
-                    | ContentBlock::ReasoningTrace { text } => {
-                        *text = crate::message::redact_secrets(text);
-                    }
-                    ContentBlock::AnthropicThinking { thinking, .. } => {
-                        *thinking = crate::message::redact_secrets(thinking);
-                    }
-                    ContentBlock::OpenAIReasoning { summary, .. } => {
-                        for item in summary {
-                            *item = crate::message::redact_secrets(item);
-                        }
-                    }
-                    ContentBlock::ToolResult { content, .. } => {
-                        *content = crate::message::redact_secrets(content);
-                    }
-                    ContentBlock::ToolUse { input, .. } => redact_json_value(input),
-                    // Export copy only: the stored item stays verbatim for
-                    // replay, but queries can carry pasted credentials.
-                    ContentBlock::ProviderNative { item, .. } => redact_json_value(item),
-                    ContentBlock::Image { .. } => {}
-                    ContentBlock::OpenAICompaction { .. } | ContentBlock::ToolReference { .. } => {}
-                }
-            }
+            redaction::redact_shared_content(&mut msg.content);
         }
         for event in &mut redacted.replay_events {
             match &mut event.kind {
@@ -1774,6 +1774,7 @@ request in this new forked session, using the inherited conversation only as con
 
 #[path = "session_redaction.rs"]
 mod redaction;
+#[cfg(test)]
 use redaction::redact_json_value;
 
 #[derive(Debug, Deserialize)]
