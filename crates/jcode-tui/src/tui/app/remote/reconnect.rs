@@ -772,15 +772,16 @@ pub(in crate::tui::app) async fn handle_post_connect<B: ratatui::backend::Backen
                 ));
             }
             app.save_input_for_reload(&session_id);
+            super::server_events::record_auto_reload_attempt();
             app.reload_requested = Some(session_id);
             app.should_quit = true;
             return Ok(PostConnectOutcome::Quit);
         }
 
         let reload_details = if !app.reload_info.is_empty() {
-            format!("\n  {}", app.reload_info.join("\n  "))
+            format!(" {}", app.reload_info.join(" · "))
         } else if has_reload_ctx_for_session {
-            "\n  Reload context restored".to_string()
+            " Reload context restored.".to_string()
         } else {
             String::new()
         };
@@ -877,6 +878,17 @@ pub(in crate::tui::app) async fn handle_post_connect<B: ratatui::backend::Backen
         }
     } else {
         app.model_catalog_after_history = true;
+    }
+
+    if let Some(model_spec) = app.take_pending_initial_model_spec() {
+        crate::logging::info(&format!(
+            "Applying CLI-requested initial model on remote session: {model_spec}"
+        ));
+        if let Err(error) = remote.set_model(&model_spec).await {
+            crate::logging::warn(&format!(
+                "Failed to apply CLI-requested initial model '{model_spec}': {error}"
+            ));
+        }
     }
 
     // Dispatch restored work once the server history is in place. This must

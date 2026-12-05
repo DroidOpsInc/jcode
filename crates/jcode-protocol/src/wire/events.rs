@@ -575,6 +575,10 @@ pub enum ServerEvent {
         /// Authoritative connected non-headless users. None on older daemons.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user_connected_session_ids: Option<Vec<String>>,
+        /// Live working directories for connected non-headless user sessions
+        /// (needed when a fresh empty session is not yet persisted on disk).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_connected_session_dirs: Option<std::collections::BTreeMap<String, String>>,
     },
 
     /// Current state (debug)
@@ -851,6 +855,10 @@ pub enum ServerEvent {
         id: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
+        /// Updated model ID when changing effort switches to a sibling model
+        /// variant (for example Antigravity `gemini-4-neon-low` -> `gemini-4-neon-medium`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },

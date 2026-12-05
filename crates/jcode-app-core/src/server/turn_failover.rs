@@ -171,6 +171,7 @@ pub(super) async fn process_message_with_server_failover(
         system_reminder,
         event_tx,
         enabled,
+        None,
     )
     .await
 }
@@ -184,16 +185,24 @@ pub(super) async fn process_reserved_message_with_server_failover(
     system_reminder: Option<String>,
     event_tx: mpsc::UnboundedSender<ServerEvent>,
     enabled: bool,
+    display_role: Option<crate::session::StoredDisplayRole>,
 ) -> anyhow::Result<()> {
     let reminder = system_reminder.clone();
     let mut guard = agent.lock().await;
-    let result = super::client_lifecycle::process_reserved_message_streaming_mpsc(
+    if display_role.is_none()
+        && !crate::todo::is_auto_poke_message(content)
+        && let Err(error) = super::runtime_ssh_loops::rearm_on_user_turn(guard.session_id())
+    {
+        crate::logging::warn(&format!("Could not rearm SSH loop on user turn: {error}"));
+    }
+    let result = super::client_lifecycle::process_reserved_message_with_role(
         &mut guard,
         lease,
         content,
         images,
         system_reminder,
         event_tx.clone(),
+        display_role,
     )
     .await;
     if !enabled && result.is_err() {
@@ -456,7 +465,7 @@ mod tests {
             .expect("test runtime")
             .block_on(async {
                 let home = tempfile::tempdir().unwrap();
-                let prev_home = std::env::var_os("JCODE_HOME");
+                let prev_home = jcode_env::var_os("JCODE_HOME");
                 crate::env::set_var("JCODE_HOME", home.path());
                 crate::config::Config::invalidate_cache();
                 let pool = crate::auth::account_pool::AccountPool {
@@ -550,7 +559,7 @@ mod tests {
             .expect("test runtime")
             .block_on(async {
                 let home = tempfile::tempdir().unwrap();
-                let prev_home = std::env::var_os("JCODE_HOME");
+                let prev_home = jcode_env::var_os("JCODE_HOME");
                 crate::env::set_var("JCODE_HOME", home.path());
                 crate::config::Config::invalidate_cache();
                 let pool = crate::auth::account_pool::AccountPool {

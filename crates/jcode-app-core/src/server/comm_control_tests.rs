@@ -28,7 +28,7 @@ impl RuntimeEnvGuard {
     fn new() -> (Self, tempfile::TempDir) {
         let guard = crate::storage::lock_test_env();
         let temp = tempfile::TempDir::new().expect("create runtime dir");
-        let prev_runtime = std::env::var_os("JCODE_RUNTIME_DIR");
+        let prev_runtime = jcode_env::var_os("JCODE_RUNTIME_DIR");
         crate::env::set_var("JCODE_RUNTIME_DIR", temp.path());
         (
             Self {
@@ -161,6 +161,7 @@ include!("comm_control_tests/await_reload_deadline.rs");
 include!("comm_control_tests/await_reload_final.rs");
 include!("comm_control_tests/await_lagged.rs");
 include!("comm_control_tests/await_resume_expired.rs");
+include!("comm_control_tests/await_recovery_spam.rs");
 include!("comm_control_tests/await_background_expired.rs");
 include!("comm_control_tests/await_upgrade_background.rs");
 include!("comm_control_tests/auto_worker_filter.rs");

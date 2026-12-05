@@ -288,7 +288,7 @@ pub fn register_external_provider_runtimes() {
             let provider = std::sync::Arc::new(
                 jcode_provider_copilot_runtime::CopilotApiProvider::new().ok()?,
             );
-            let eager_tier_detection = std::env::var("JCODE_NON_INTERACTIVE").is_err();
+            let eager_tier_detection = jcode_env::var("JCODE_NON_INTERACTIVE").is_err();
             if eager_tier_detection && tokio::runtime::Handle::try_current().is_ok() {
                 let p_clone = std::sync::Arc::clone(&provider);
                 tokio::spawn(async move {
@@ -310,6 +310,21 @@ fn parse_and_prepare_args(args: Args) -> Result<Args> {
     }
 
     output::set_quiet_enabled(args.quiet);
+    if args.jarvis || args.jarvis_always_on || args.jarvis_screen {
+        anyhow::ensure!(
+            args.command.is_none(),
+            "--jarvis currently supports the interactive TUI only"
+        );
+        // Validate the selected backend before entering raw terminal mode.
+        drop(crate::tui::jarvis::create_speech_player()?);
+        crate::tui::jarvis::enable();
+        if args.jarvis_always_on {
+            crate::tui::jarvis::enable_always_on();
+        }
+        if args.jarvis_screen {
+            crate::tui::jarvis::enable_screen();
+        }
+    }
 
     if let Some(cwd) = &args.cwd {
         std::env::set_current_dir(cwd)?;

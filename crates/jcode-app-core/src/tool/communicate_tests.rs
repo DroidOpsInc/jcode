@@ -302,13 +302,13 @@ struct EnvGuard {
 
 impl EnvGuard {
     fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
-        let original = std::env::var_os(key);
+        let original = jcode_env::var_os(key);
         crate::env::set_var(key, value);
         Self { key, original }
     }
 
     fn remove(key: &'static str) -> Self {
-        let original = std::env::var_os(key);
+        let original = jcode_env::var_os(key);
         crate::env::remove_var(key);
         Self { key, original }
     }
@@ -456,6 +456,7 @@ impl RawClient {
         self.next_id += 1;
         self.send_request(Request::Message {
             id,
+            jarvis_voice: false,
             content: content.to_string(),
             images: vec![],
             system_reminder: None,

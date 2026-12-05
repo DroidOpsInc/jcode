@@ -14,6 +14,7 @@
 //! request metadata, not evidence of which model answered. Do not emit
 //! `StreamEvent::ResolvedModel` from those values. Unknown protobuf fields must
 //! not be guessed to contain model identity.
+#![deny(unsafe_code)]
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -511,7 +512,7 @@ impl CursorCliProvider {
     }
 
     pub fn new() -> Self {
-        let model = std::env::var("JCODE_CURSOR_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
+        let model = jcode_env::var("JCODE_CURSOR_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
         let multiplexer = ToolResultMultiplexer::new();
         let (result_tx, result_rx) = mpsc::channel::<NativeToolResult>(64);
         let provider = Self {
@@ -551,7 +552,11 @@ impl Provider for CursorCliProvider {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         let payload = canonical_input_payload(&model, system, &prompt);
-        let prompt_items = std::slice::from_ref(payload.get("prompt").unwrap());
+        let prompt_items = std::slice::from_ref(
+            payload
+                .get("prompt")
+                .ok_or_else(|| anyhow::anyhow!("canonical payload is missing prompt"))?,
+        );
         let system_value = payload.get("system").filter(|value| !value.is_null());
         jcode_provider_core::fingerprint::log_provider_canonical_input(
             "cursor",

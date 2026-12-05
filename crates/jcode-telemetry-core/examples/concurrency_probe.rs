@@ -9,14 +9,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let home = tempfile::tempdir()?;
     // This is a single-threaded probe until the first guard starts delivery.
-    unsafe {
-        std::env::set_var("JCODE_HOME", home.path());
-        std::env::set_var("JCODE_CI", "1");
-        std::env::set_var("JCODE_NO_TELEMETRY", "0");
-        std::env::set_var("DO_NOT_TRACK", "0");
-        // Fork is opt-in; the probe deliberately targets the upstream collector.
-        std::env::set_var("JCODE_TELEMETRY_ENDPOINT", "https://telemetry.jcode.sh/v1/event");
-    }
+    jcode_env::set_var("JCODE_HOME", home.path());
+    jcode_env::set_var("JCODE_CI", "1");
+    jcode_env::set_var("JCODE_NO_TELEMETRY", "0");
+    jcode_env::set_var("DO_NOT_TRACK", "0");
+    // The fork requires an explicit collector.
+    jcode_env::set_var("JCODE_TELEMETRY_ENDPOINT", "https://telemetry.jcode.sh/v1/event");
     let mut first = begin_concurrency_session("concurrency-probe-root-a", None);
     let mut second = begin_concurrency_session("concurrency-probe-root-b", None);
     let mut child =
