@@ -226,7 +226,7 @@ release-contract:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
   variables:
     GIT_DEPTH: "1"
   script:
@@ -246,7 +246,7 @@ release:build:
   needs: []
   interruptible: false
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - ci/release/**/*
@@ -294,7 +294,7 @@ release:sign:
   variables:
     BLOB_SIGN_FILE: dist/SHA256SUMS
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
 
 release:publish:
   stage: release-publish
@@ -308,7 +308,7 @@ release:publish:
   variables:
     GIT_DEPTH: "1"
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
   script:
     - sh ci/release/publish.sh
 
@@ -327,4 +327,4 @@ release:create:
       {"name":"SHA256SUMS","url":"${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/jcode/${CI_COMMIT_TAG}/SHA256SUMS","link_type":"other"}
       {"name":"SHA256SUMS.cose.sig","url":"${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/jcode/${CI_COMMIT_TAG}/SHA256SUMS.cose.sig","link_type":"other"}
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'

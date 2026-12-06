@@ -7,7 +7,9 @@
 # The .gitlab-ci.yml release rules use the same pattern (tests/ci/gitlab_release_test.sh checks both).
 set -eu
 
-TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$'
+# N starts at 1: jcode-build-meta (release_semver) refuses a numeric identifier 0 or one with a leading
+# zero, and would then stamp a dev version instead of the release.
+TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$'
 
 [ "$#" -eq 1 ] || { echo "usage: $0 TAG" >&2; exit 2; }
 tag="$1"

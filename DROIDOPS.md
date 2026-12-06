@@ -75,7 +75,7 @@ cloud acceptance run. Add one here, with its consumer, before building it.
 
 1. Land the version on `master` (usually through upstream-sync); its `master` pipeline must be green.
 2. Tag that commit `vX.Y.Z-droidops.N`, where `X.Y.Z` is the `[package]` version in `Cargo.toml` and
-   `N` counts our releases of it, and push the tag. The `v*-droidops.*` tags are protected (Maintainers
+   `N` counts our releases of it from 1, and push the tag. The `v*-droidops.*` tags are protected (Maintainers
    create them; declared in FocusApiary/infrastructure `gitlab-ci-baseline/jcode-tag-protection.tf`).
 3. The tag pipeline runs `release:build` -> `release:sign` -> `release:publish` -> `release:create`:
    the files land in this project's Generic Package Registry as package `jcode`, version = the tag,

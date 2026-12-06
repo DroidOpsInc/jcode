@@ -2,8 +2,8 @@
 # ci/release/build.sh -- build and package the fork's Linux x86_64 release (job release:build).
 #
 # On a fork release tag (vX.Y.Z-droidops.N) it builds that version; on a merge request it is a dry run
-# of the same path as X.Y.Z-droidops.0 (Cargo.toml's version), so a change to the release path is
-# proved before it merges. The tag's X.Y.Z must equal Cargo.toml's [package] version.
+# of the same path as X.Y.Z-droidops.dryrun (Cargo.toml's version; a valid release identity that no tag
+# can carry), so a change to the release path is proved before it merges. The tag's X.Y.Z must equal Cargo.toml's [package] version.
 #
 # JCODE_BUILD_SEMVER stamps the version. JCODE_RELEASE_BUILD is never set: it turns on upstream's
 # self-updater, which checks github.com/1jehuang/jcode and would replace this signed fork binary with
@@ -24,7 +24,7 @@ if [ -n "${CI_COMMIT_TAG:-}" ]; then
     *) echo "build.sh: tag ${CI_COMMIT_TAG} does not match Cargo.toml version ${cargo_version}" >&2; exit 1 ;;
   esac
 else
-  version="${cargo_version}-droidops.0"
+  version="${cargo_version}-droidops.dryrun"
   echo "build.sh: no tag, dry run as ${version}"
 fi
 

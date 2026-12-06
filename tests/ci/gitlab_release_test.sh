@@ -42,7 +42,7 @@ check "version.sh exists and is executable" test -x "${VERSION_SH}"
 check "fork tag v0.99.1-droidops.1 -> 0.99.1-droidops.1" \
   sh -c '[ "$("$0" v0.99.1-droidops.1)" = 0.99.1-droidops.1 ]' "${VERSION_SH}"
 check "fork tag v1.2.3-droidops.12 accepted" "${VERSION_SH}" v1.2.3-droidops.12
-for tag in v0.99.1 v1.0.0-preview.424 mobile-appstore-1794811219 v0.99.1-droidops v0.99.1-droidops.1x 0.99.1-droidops.1 "v0.99.1-droidops.1 " ""; do
+for tag in v0.99.1 v1.0.0-preview.424 mobile-appstore-1794811219 v0.99.1-droidops v0.99.1-droidops.1x v0.99.1-droidops.0 v0.99.1-droidops.01 0.99.1-droidops.1 "v0.99.1-droidops.1 " ""; do
   check_not "non-fork tag '${tag}' rejected" "${VERSION_SH}" "${tag}"
 done
 
@@ -50,9 +50,15 @@ done
 PACKAGE_SH="${RELEASE_DIR}/package.sh"
 check "package.sh exists and is executable" test -x "${PACKAGE_SH}"
 mkdir -p "${TMP}/bin"
+# Like the real binary: --version names the dev line unless JCODE_RELEASE_BUILD was set at build time;
+# "jcode version" reports the stamped semver and whether upstream's self-updater is on.
 cat >"${TMP}/bin/jcode" <<'EOF'
 #!/bin/sh
-echo "jcode v${FAKE_VERSION} (deadbee)"
+case "${1:-}" in
+  --version) echo "jcode v0.99.1-dev (deadbee)" ;;
+  version) printf 'version\tv0.99.1-dev (deadbee)\nsemver\t%s\nrelease_build\t%s\n' "${FAKE_VERSION}" "${FAKE_RELEASE_BUILD:-false}" ;;
+  *) exit 2 ;;
+esac
 EOF
 chmod +x "${TMP}/bin/jcode"
 check "package.sh packages a binary that reports the release version" \
@@ -65,14 +71,20 @@ check "packaged binary is executable" \
   sh -c 'mkdir -p "$0/x" && tar -xzf "$0/dist/jcode-linux-x86_64.tar.gz" -C "$0/x" && test -x "$0/x/jcode"' "${TMP}"
 check_not "package.sh refuses a binary that reports another version" \
   env FAKE_VERSION=0.99.0 "${PACKAGE_SH}" "${TMP}/bin/jcode" 0.99.1-droidops.1 "${TMP}/dist-wrong"
+check_not "package.sh refuses a binary with upstream's self-updater on" \
+  env FAKE_VERSION=0.99.1-droidops.1 FAKE_RELEASE_BUILD=true "${PACKAGE_SH}" "${TMP}/bin/jcode" 0.99.1-droidops.1 "${TMP}/dist-updater"
+check_not "package.sh ignores a runtime version override" \
+  env FAKE_VERSION=0.99.0 JCODE_RUNTIME_RELEASE_SEMVER=0.99.1-droidops.1 "${PACKAGE_SH}" "${TMP}/bin/jcode" 0.99.1-droidops.1 "${TMP}/dist-override"
+check "build.sh dry-runs as X.Y.Z-droidops.dryrun (jcode-build-meta refuses a numeric 0)" \
+  grep -qF 'version="${cargo_version}-droidops.dryrun"' "${RELEASE_DIR}/build.sh"
 check_not "package.sh refuses a missing binary" "${PACKAGE_SH}" "${TMP}/bin/nope" 0.99.1-droidops.1 "${TMP}/dist-missing"
 
 # --- .gitlab-ci.yml contract -------------------------------------------------------------------
-TAG_RULE='$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+TAG_RULE='$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
 MR_RULE='$CI_PIPELINE_SOURCE == "merge_request_event"'
 export TAG_RULE MR_RULE
 check "version.sh uses the same tag pattern as the CI rules" \
-  grep -qF "TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[0-9]+\$'" "${VERSION_SH}"
+  grep -qF "TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*\$'" "${VERSION_SH}"
 for f in /jobs/blob-sign.yml /jobs/release-create.yml; do
   check "launch-sequence ${f} is included" \
     sh -c 'yq -e ".include[] | select(.project == \"DroidOpsInc/launch-sequence\") | .file[] | select(. == \"$1\")" "$0"' "${CI_FILE}" "${f}"
