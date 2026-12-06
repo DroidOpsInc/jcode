@@ -254,8 +254,13 @@ release:build:
         - .gitlab-ci.yml
   variables:
     JCODE_CI: "1"
-    CARGO_HOME: "${CI_PROJECT_DIR}/.cargo-home"
-    CARGO_TARGET_DIR: "${CI_PROJECT_DIR}/target"
+    # The checkout (/builds) is a 3Gi tmpfs that counts against pod memory; a release target does
+    # not fit there (MR !16: OOM-killed in pipeline 203057, "No space left on device" in 203268).
+    # Target and cargo home go on the runner's disk-backed /ci-disk (20Gi emptyDir, gitlab-k8s
+    # README "Job scratch"); the registry is fetched per run instead of cached.
+    CI_TMP_ON_DISK: "true"
+    CARGO_HOME: "/ci-disk/cargo-home"
+    CARGO_TARGET_DIR: "/ci-disk/target"
     # Disable the local -Zthreads rustc wrapper from .cargo/config.toml.
     CARGO_BUILD_RUSTC_WRAPPER: ""
     CARGO_INCREMENTAL: "0"
@@ -267,20 +272,14 @@ release:build:
     # One rustc at a time: the runner memory cap is 6Gi, and with two jobs the release codegen of
     # jcode-tui and the root jcode crate ran together and were OOM-killed (MR !16, pipeline 203057).
     CARGO_BUILD_JOBS: "1"
-  cache:
-    key:
-      files: [Cargo.lock]
-      prefix: release-build
-    paths:
-      - .cargo-home/registry/
-      - .cargo-home/git/
   timeout: 2h
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake clang libclang-dev pkg-config libssl-dev protobuf-compiler >/dev/null
     - rustc --version && cargo --version
   script:
-    - df -h . | tail -1
+    - df -h . /ci-disk
     - sh ci/release/build.sh
+    - df -h /ci-disk | tail -1
   artifacts:
     expire_in: 7 days
     paths:
