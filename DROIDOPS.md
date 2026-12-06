@@ -56,6 +56,41 @@ To enable the schedule:
 Renovate-style auto-rebase of long-lived feature branches against the new
 `master` tip is a follow-up — see the `chore/renovate-config` issue.
 
+## Releases
+
+Fork releases come only from our GitLab pipeline on the cluster; no fork release depends on GitHub
+Actions (DroidOpsInc/jcode#11, CEO order DroidOpsInc/launch-sequence#389). The `.github/workflows`
+files are upstream's, carried by the sync; the `github-actions-guard` keeps them off on the mirror.
+
+**What we ship:** one Linux x86_64 (glibc) binary, `jcode-linux-x86_64.tar.gz`, with a `SHA256SUMS`
+manifest and its Notation signature (`SHA256SUMS.cose.sig`, Azure Key Vault key, launch-sequence
+`blob-sign`). Fleet hosts that run jcode are Linux x86_64.
+
+**What we do not need from this fork** (upstream keeps publishing them for its own users): macOS,
+Windows (including the companion, transport and Authenticode signing), Linux aarch64, FreeBSD, iOS
+TestFlight, the v1 preview channel, Homebrew, AUR, Discord announcements, the downloads badge and the
+cloud acceptance run. Add one here, with its consumer, before building it.
+
+**How to release:**
+
+1. Land the version on `master` (usually through upstream-sync); its `master` pipeline must be green.
+2. Tag that commit `vX.Y.Z-droidops.N`, where `X.Y.Z` is the `[package]` version in `Cargo.toml` and
+   `N` counts our releases of it, and push the tag. The `v*-droidops.*` tags are protected (Maintainers
+   create them; declared in FocusApiary/infrastructure `gitlab-ci-baseline/jcode-tag-protection.tf`).
+3. The tag pipeline runs `release:build` -> `release:sign` -> `release:publish` -> `release:create`:
+   the files land in this project's Generic Package Registry as package `jcode`, version = the tag,
+   and a GitLab Release links them. Upstream's own tags (`vX.Y.Z`, previews) never match and start nothing.
+
+**Install and verify:** download the three files from the release, run
+`notation blob verify --signature SHA256SUMS.cose.sig SHA256SUMS`, then `sha256sum -c SHA256SUMS`,
+and unpack `jcode` onto `PATH`.
+
+**Updates:** fork binaries are built without `JCODE_RELEASE_BUILD`, so upstream's self-updater (which
+reads github.com/1jehuang/jcode releases) stays off and never replaces a signed fork binary with
+upstream's. Hosts update by installing the next fork release. The release path's tests are
+`tests/ci/gitlab_release_test.sh` (CI job `release-contract`); a merge request that changes the
+release path also runs `release:build` as a dry run.
+
 ## Why we forked
 
 - The hypercraft platform requires an agent-harness engine that supports
