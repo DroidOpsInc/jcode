@@ -5,7 +5,7 @@
 //!
 //! Automatically selects the best available backend:
 //! - OpenAI (gpt-5.6-luna, reasoning=none) if Codex credentials are available
-//! - Claude (claude-haiku-4-5-20241022) if Claude credentials are available
+//! - Claude (claude-sonnet-5-5) if Claude credentials are available
 
 use crate::auth;
 use anyhow::{Context, Result};
@@ -20,8 +20,8 @@ const SIDECAR_OPENAI_REASONING: &str = "none";
 const SIDECAR_OPENAI_OAUTH_FALLBACK_MODEL: &str = "gpt-5.4";
 const SIDECAR_OPENAI_OAUTH_FALLBACK_REASONING: &str = "low";
 
-/// Fast/cheap Claude model used when only Claude credentials are available.
-const SIDECAR_CLAUDE_MODEL: &str = "claude-haiku-4-5-20251001";
+/// Claude model used when only Claude credentials are available.
+const SIDECAR_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
 
 /// OpenAI Responses API
 const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
@@ -238,7 +238,7 @@ impl Sidecar {
     ///
     /// Preference order:
     /// 1. OpenAI GPT-5.6 Luna at reasoning=none if Codex creds exist.
-    /// 2. Claude haiku (dedicated fast/cheap OAuth path) if Claude creds exist.
+    /// 2. Claude Sonnet (dedicated OAuth path) if Claude creds exist.
     /// 3. The live agent provider (works for EVERY provider jcode supports:
     ///    Copilot, Antigravity, Gemini, Cursor, Bedrock, OpenRouter, and even
     ///    OpenAI/Claude API-key setups), dispatched via `complete_simple`.
@@ -462,7 +462,7 @@ impl Sidecar {
                     {
                         // Both GPT-5.6 Luna and the gpt-5.4 OAuth
                         // fallback are denied for this ChatGPT account. Rather
-                        // than dead-end the sidecar, fall back to Claude haiku
+                        // than dead-end the sidecar, fall back to Claude Sonnet
                         // when Claude credentials are available.
                         let reason = classify_openai_model_unavailable(status, &body)
                             .unwrap_or_else(|| {
@@ -1515,9 +1515,24 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_model_constants_do_not_use_haiku() {
+        for model in [
+            SIDECAR_OPENAI_MODEL,
+            SIDECAR_OPENAI_OAUTH_FALLBACK_MODEL,
+            SIDECAR_CLAUDE_MODEL,
+            SIDECAR_FAST_MODEL,
+        ] {
+            assert!(
+                !model.to_ascii_lowercase().contains("haiku"),
+                "prohibited sidecar model: {model}"
+            );
+        }
+    }
+
+    #[test]
     fn test_sidecar_fast_model() {
         assert_eq!(SIDECAR_FAST_MODEL, "gpt-5.6-luna");
-        assert_eq!(SIDECAR_CLAUDE_MODEL, "claude-haiku-4-5-20251001");
+        assert_eq!(SIDECAR_CLAUDE_MODEL, "claude-sonnet-5-5");
     }
 
     #[test]
