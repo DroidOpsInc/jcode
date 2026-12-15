@@ -254,7 +254,16 @@ pub fn hook_command(event: &str) -> Option<String> {
 /// Whether a hook is configured for `event`. Cheap; used by hot paths to
 /// skip payload construction entirely when no hook is set.
 pub fn hook_configured(event: &str) -> bool {
-    !hook_commands(event).is_empty()
+    !hook_commands(event).is_empty() || (event == "pre_tool" && pre_tool_use_hook().is_some())
+}
+
+fn pre_tool_use_hook() -> Option<String> {
+    if hooks_suppressed() {
+        return None;
+    }
+    std::env::var("JCODE_PRE_TOOL_USE_HOOK")
+        .ok()
+        .filter(|command| !command.trim().is_empty())
 }
 
 /// Run configured tool-input transformers in declaration order. Transformers
@@ -495,9 +504,17 @@ pub fn dispatch_observer(event: HookEvent) {
     }
 }
 
-/// Run the `pre_tool` gate hook for a tool call, if configured.
+#[derive(Clone, Copy, PartialEq)]
+enum GateProtocol {
+    Raw,
+    PreToolUse,
+}
+
+/// Run raw `pre_tool` hooks first, then check the final input with
+/// `JCODE_PRE_TOOL_USE_HOOK`. The latter receives a PreToolUse envelope
+/// and decides by exit status alone.
 ///
-/// The hook receives `JCODE_HOOK_TOOL_NAME` plus the full tool input JSON on
+/// Each raw hook receives `JCODE_HOOK_TOOL_NAME` plus the full tool input JSON on
 /// stdin (and truncated in `JCODE_HOOK_TOOL_INPUT`). Contract:
 ///
 /// - exit 0: allow the tool call, optionally with a JSON object on stdout
@@ -510,14 +527,13 @@ pub async fn run_pre_tool_gate(
     tool_name: &str,
     tool_input_json: &str,
 ) -> GateOutcome {
-    let command_lines = hook_commands("pre_tool");
+    let command_lines = hook_commands("pre_tool")
+        .into_iter()
+        .map(|cmd| (cmd, GateProtocol::Raw))
+        .chain(pre_tool_use_hook().map(|cmd| (cmd, GateProtocol::PreToolUse)));
     let mut outcome = GateOutcome::allow();
-    if command_lines.is_empty() {
-        return outcome;
-    }
-
     let mut current_input = tool_input_json.to_string();
-    for command_line in command_lines {
+    for (command_line, protocol) in command_lines {
         let mut event = HookEvent::new("pre_tool")
             .session_id(session_id)
             .field("TOOL_NAME", tool_name)
@@ -528,7 +544,27 @@ pub async fn run_pre_tool_gate(
         if let Some(cwd) = working_dir {
             event = event.cwd(cwd);
         }
-        let verdict = run_pre_tool_command(&command_line, &event, tool_name, &current_input).await;
+        let envelope;
+        let stdin = match protocol {
+            GateProtocol::Raw => &current_input,
+            GateProtocol::PreToolUse => {
+                let Ok(input) = serde_json::from_str::<Value>(&current_input) else {
+                    outcome.decision = GateDecision::Block {
+                        reason: "Invalid tool input JSON".into(),
+                    };
+                    break;
+                };
+                envelope = serde_json::json!({
+                    "tool_name": tool_name,
+                    "tool_input": input,
+                    "session_id": session_id,
+                    "cwd": working_dir,
+                })
+                .to_string();
+                &envelope
+            }
+        };
+        let verdict = run_pre_tool_command(&command_line, &event, tool_name, stdin, protocol).await;
         if let Some(reason) = verdict.block {
             if outcome.decision == GateDecision::Allow {
                 outcome.decision = GateDecision::Block { reason };
@@ -554,6 +590,7 @@ async fn run_pre_tool_command(
     event: &HookEvent,
     tool_name: &str,
     tool_input_json: &str,
+    protocol: GateProtocol,
 ) -> CommandVerdict {
     let session_id = event.session_id.as_deref().unwrap_or("unknown");
     let std_cmd = match build_hook_process(command_line, event) {
@@ -582,16 +619,21 @@ async fn run_pre_tool_command(
         }
     };
 
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        let _ = stdin.write_all(tool_input_json.as_bytes()).await;
-        // Closing stdin signals EOF to hooks that read the whole input.
-        drop(stdin);
-    }
-
     let timeout =
         std::time::Duration::from_millis(crate::config::config().hooks.pre_tool_timeout_ms.max(1));
-    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+    // Drain output concurrently with stdin and include both in the deadline.
+    let stdin = child.stdin.take();
+    let output = match tokio::time::timeout(timeout, async {
+        let write = async move {
+            if let Some(mut pipe) = stdin {
+                use tokio::io::AsyncWriteExt;
+                let _ = pipe.write_all(tool_input_json.as_bytes()).await;
+            }
+        };
+        tokio::join!(write, child.wait_with_output()).1
+    })
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             crate::logging::warn(&format!(
@@ -609,6 +651,22 @@ async fn run_pre_tool_command(
     };
 
     match output.status.code() {
+        code if protocol == GateProtocol::PreToolUse && code != Some(2) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let message = stderr.trim();
+            let context = if code == Some(0) {
+                message.to_owned()
+            } else {
+                let warning = format!("PreToolUse hook {} (allowing tool call)", output.status);
+                crate::logging::warn(&warning);
+                format!("{warning}\n{message}")
+            };
+            CommandVerdict {
+                context: (!context.is_empty())
+                    .then(|| truncate_bytes(&context, GATE_CONTEXT_LIMIT).to_string()),
+                ..Default::default()
+            }
+        }
         Some(0) => {
             let verdict = parse_gate_stdout(&String::from_utf8_lossy(&output.stdout));
             if let Some(reason) = &verdict.block {
