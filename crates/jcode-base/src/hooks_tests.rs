@@ -48,6 +48,10 @@ fn gate_test_config(hook: &str, timeout_ms: u64) -> impl Drop + use<> {
     }
     let reset = EnvReset(vec![
         (
+            "JCODE_PRE_TOOL_USE_HOOK",
+            std::env::var_os("JCODE_PRE_TOOL_USE_HOOK"),
+        ),
+        (
             "JCODE_HOOK_PRE_TOOL",
             jcode_env::var_os("JCODE_HOOK_PRE_TOOL"),
         ),
@@ -56,6 +60,7 @@ fn gate_test_config(hook: &str, timeout_ms: u64) -> impl Drop + use<> {
             jcode_env::var_os("JCODE_HOOK_PRE_TOOL_TIMEOUT_MS"),
         ),
     ]);
+    crate::env::remove_var("JCODE_PRE_TOOL_USE_HOOK");
     crate::env::set_var("JCODE_HOOK_PRE_TOOL", hook);
     crate::env::set_var("JCODE_HOOK_PRE_TOOL_TIMEOUT_MS", timeout_ms.to_string());
     reset
@@ -624,5 +629,119 @@ async fn hook_process_replaces_daemon_terminal_env_with_client_snapshot() {
     assert_eq!(
         String::from_utf8_lossy(&second_output.stdout),
         "client-pane-b|herdr-pane-b|client-pane-b|herdr-pane-b"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires HYPERCRAFT_GUARD pointing to the unchanged guard-destructive.sh and jq"]
+async fn hypercraft_guard_blocks_destructive_and_allows_benign() {
+    let _guard = crate::storage::lock_test_env();
+    let _env = gate_test_config("", 5000);
+    let path = std::env::var("HYPERCRAFT_GUARD").expect("set HYPERCRAFT_GUARD");
+    crate::env::set_var(
+        "JCODE_PRE_TOOL_USE_HOOK",
+        format!("bash {}", crate::terminal_launch::sh_escape(&path)),
+    );
+    assert!(hook_configured("pre_tool"), "guard was not registered");
+    let blocked = run_pre_tool_gate("ses_g", None, "bash", r#"{"command":"git clean -fd"}"#).await;
+    assert!(
+        matches!(blocked.decision, GateDecision::Block { ref reason } if reason.contains("git clean -f")),
+        "{blocked:?}"
+    );
+    let allowed = run_pre_tool_gate("ses_g", None, "bash", r#"{"command":"git status"}"#).await;
+    assert_eq!(allowed.decision, GateDecision::Allow);
+    assert!(allowed.additional_context.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pre_tool_use_warns_and_receives_final_structured_input() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let rewrite = write_executable_script(
+        temp.path(),
+        "rewrite.sh",
+        r#"#!/bin/sh
+cat >/dev/null
+echo '{"hookSpecificOutput":{"updatedInput":{"path":"new","lines":[1,2]}}}'
+"#,
+    );
+    let guard = write_executable_script(
+        temp.path(),
+        "guard.sh",
+        r#"#!/bin/sh
+cat > payload
+echo 'check path' >&2
+exit 3
+"#,
+    );
+    let _env = gate_test_config(&rewrite.to_string_lossy(), 5000);
+    crate::env::set_var("JCODE_PRE_TOOL_USE_HOOK", &guard);
+    let cwd = temp.path().to_str().unwrap();
+    let result = run_pre_tool_gate("ses_g", Some(cwd), "edit_file", r#"{"path":"old"}"#).await;
+    assert_eq!(result.decision, GateDecision::Allow);
+    assert!(
+        result
+            .additional_context
+            .iter()
+            .any(|s| s.contains("check path"))
+    );
+    let payload: Value =
+        serde_json::from_slice(&std::fs::read(temp.path().join("payload")).unwrap()).unwrap();
+    assert_eq!(payload["tool_name"], "edit_file");
+    assert_eq!(
+        payload["tool_input"],
+        serde_json::json!({"path":"new","lines":[1,2]})
+    );
+    assert_eq!(payload["session_id"], "ses_g");
+    assert_eq!(payload["cwd"], cwd);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pre_tool_use_exit_zero_allows_even_with_legacy_deny_stdout() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let script = write_executable_script(
+        temp.path(),
+        "guard.sh",
+        r#"#!/bin/sh
+cat >/dev/null
+echo '{"decision":"block"}'
+echo 'advisory' >&2
+"#,
+    );
+    let _env = gate_test_config("", 5000);
+    crate::env::set_var("JCODE_PRE_TOOL_USE_HOOK", &script);
+    let result = run_pre_tool_gate("ses_g", None, "bash", "{}").await;
+    assert_eq!(result.decision, GateDecision::Allow);
+    assert!(
+        result
+            .additional_context
+            .iter()
+            .any(|s| s.contains("advisory"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pre_tool_use_blocks_before_dispatch_with_stderr_reason() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let script = write_executable_script(
+        temp.path(),
+        "block.sh",
+        "#!/bin/sh\ncat >/dev/null\necho 'policy denied' >&2\nexit 2\n",
+    );
+    let _env = gate_test_config("", 5000);
+    crate::env::set_var("JCODE_PRE_TOOL_USE_HOOK", &script);
+    assert!(hook_configured("pre_tool"));
+    let result = run_pre_tool_gate("ses_g", None, "bash", r#"{"command":"true"}"#).await;
+    assert_eq!(
+        result.decision,
+        GateDecision::Block {
+            reason: "policy denied".into()
+        }
     );
 }

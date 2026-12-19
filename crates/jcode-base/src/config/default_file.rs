@@ -815,7 +815,15 @@ swarm_stall_after_secs = 600
 # any other outcome (other exits, timeout, missing binary) fails open.
 # pre_tool = "~/bin/jcode-tool-policy"
 #
-# Max milliseconds to wait for pre_tool before failing open (default: 5000).
+# For a PreToolUse guard, set JCODE_PRE_TOOL_USE_HOOK=/path/to/guard.sh
+# in the process running the tools (start a separate server with --socket
+# to isolate a session from an existing shared daemon). This command runs
+# after pre_tool rewrites. It receives JSON on stdin, for example
+# {"tool_name":"bash","tool_input":{"command":"git status"},"session_id":"s","cwd":"/work"}
+# Exit 2 blocks with stderr as the reason. Exit 0 allows. Other exits warn
+# and allow. Stderr on allowed calls is shown alongside the tool result.
+#
+# Max milliseconds per pre_tool or PreToolUse command before failing open (default: 5000).
 # pre_tool_timeout_ms = 5000
 #
 # Runs after each tool call. Extra fields: JCODE_HOOK_TOOL_NAME,

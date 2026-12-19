@@ -2,13 +2,30 @@
 #
 # Vendored fork of github.com/1jehuang/jcode (MIT). See DROIDOPS.md.
 #
-# Scope: upstream-sync, upstream-merge-check, and a Rust compile+test gate (rust-check).
-#   Release still uses upstream's GitHub Actions.
-#   Launch-sequence integration is a follow-up — see DroidOpsInc/hypercraft
-#   epic for the harness-engine adapter milestone.
+# Scope: upstream-sync, upstream-merge-check, a Rust compile+test gate (rust-check, rust-test) and the
+# fork's release (release:*). No jcode release depends on GitHub Actions (DroidOpsInc/jcode#11,
+# DroidOpsInc/launch-sequence#389): the .github/workflows files are upstream's, carried by the sync, and
+# the github-actions-guard keeps them off on the GitHub mirror.
+#
+# Release (DROIDOPS.md, "Releases"): a protected tag vX.Y.Z-droidops.N on master builds the Linux x86_64
+# binary on our cluster (release:build), signs its SHA256SUMS with Notation through launch-sequence's
+# blob-sign (release:sign), uploads archive, manifest and signature to this project's Generic Package
+# Registry (release:publish) and creates the GitLab Release (release:create, launch-sequence
+# release-create). Upstream's own tags never match, so the synced tags start nothing.
+
+include:
+  - project: DroidOpsInc/launch-sequence
+    ref: main
+    file:
+      - /jobs/blob-sign.yml
+      - /jobs/release-create.yml
 
 stages:
   - check
+  - release-build
+  - release-sign
+  - release-publish
+  - release-create
   - upstream-sync
 
 variables:
@@ -196,3 +213,118 @@ rust-test:
     # jcode-app-core test binaries OOM the 6Gi runner cap at link/codegen; their test code is type-checked by rust-check (--all-targets).
     - cargo test --locked -p jcode-telemetry-core
   interruptible: true
+
+# The release path's own tests (tests/ci/gitlab_release_test.sh): tag pattern, packaging, job wiring,
+# and that nothing in it calls GitHub or turns on upstream's self-updater.
+release-contract:
+  stage: check
+  # yq's own image (Alpine busybox: sh, tar, sha256sum): runner pods are not root, so packages
+  # cannot be installed at run time (apk: "Unable to lock database", pipeline 203057).
+  image:
+    name: ${IMAGE_REGISTRY}/dockerhub-proxy/mikefarah/yq:4.54.3
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    - yq --version
+    - sh tests/ci/gitlab_release_test.sh
+  interruptible: true
+
+# --- Release (DroidOpsInc/jcode#11) ----------------------------------------------------------------
+# Every release job runs only on a protected fork tag (vX.Y.Z-droidops.N, the pattern of
+# ci/release/version.sh). Tag protection is declared in FocusApiary/infrastructure
+# (terraform/environments/gitlab-ci-baseline/jcode-tag-protection.tf): the signing Job is dispatched by
+# the ci-dispatch runner, which takes only protected refs. release:build also runs as a dry run on a
+# merge request that changes the release path.
+release:build:
+  stage: release-build
+  image: ${IMAGE_REGISTRY}/dockerhub-proxy/library/rust:1-bookworm
+  needs: []
+  interruptible: false
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - ci/release/**/*
+        - tests/ci/**/*
+        - .gitlab-ci.yml
+  variables:
+    JCODE_CI: "1"
+    # The checkout (/builds) is a 3Gi tmpfs that counts against pod memory; a release target does
+    # not fit there (MR !16: OOM-killed in pipeline 203057, "No space left on device" in 203268).
+    # Target and cargo home go on the runner's disk-backed /ci-disk (20Gi emptyDir, gitlab-k8s
+    # README "Job scratch"); the registry is fetched per run instead of cached.
+    CI_TMP_ON_DISK: "true"
+    CARGO_HOME: "/ci-disk/cargo-home"
+    CARGO_TARGET_DIR: "/ci-disk/target"
+    # Disable the local -Zthreads rustc wrapper from .cargo/config.toml.
+    CARGO_BUILD_RUSTC_WRAPPER: ""
+    CARGO_INCREMENTAL: "0"
+    CARGO_TERM_COLOR: never
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: "30Gi"
+    KUBERNETES_EPHEMERAL_STORAGE_LIMIT: "40Gi"
+    KUBERNETES_MEMORY_REQUEST: "4Gi"
+    KUBERNETES_MEMORY_LIMIT: "6Gi"
+    # One rustc at a time: the runner memory cap is 6Gi, and with two jobs the release codegen of
+    # jcode-tui and the root jcode crate ran together and were OOM-killed (MR !16, pipeline 203057).
+    CARGO_BUILD_JOBS: "1"
+  timeout: 2h
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake clang libclang-dev pkg-config libssl-dev protobuf-compiler >/dev/null
+    - rustc --version && cargo --version
+  script:
+    - df -h . /ci-disk
+    - sh ci/release/build.sh
+    - df -h /ci-disk | tail -1
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - dist/
+
+release:sign:
+  extends: .blob:sign
+  stage: release-sign
+  needs:
+    - job: release:build
+      artifacts: true
+  variables:
+    BLOB_SIGN_FILE: dist/SHA256SUMS
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+
+release:publish:
+  stage: release-publish
+  image: ${IMAGE_REGISTRY}/dockerhub-proxy/curlimages/curl:8.23.0
+  interruptible: false
+  needs:
+    - job: release:build
+      artifacts: true
+    - job: release:sign
+      artifacts: true
+  variables:
+    GIT_DEPTH: "1"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+  script:
+    - sh ci/release/publish.sh
+
+release:create:
+  extends: .release:create
+  stage: release-create
+  needs:
+    - job: release:publish
+      artifacts: false
+  variables:
+    RELEASE_TAG_FORMAT: "${CI_COMMIT_TAG}"
+    RELEASE_HARBOR_LINK: "false"
+    RELEASE_DEFAULT_DESCRIPTION: "jcode ${CI_COMMIT_TAG}, the DroidOpsInc fork, Linux x86_64. Built, signed and published by pipeline ${CI_PIPELINE_ID} on our cluster. Verify: notation blob verify --signature SHA256SUMS.cose.sig SHA256SUMS, then sha256sum -c SHA256SUMS."
+    RELEASE_ASSETS_LINKS: |
+      {"name":"jcode-linux-x86_64.tar.gz","url":"${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/jcode/${CI_COMMIT_TAG}/jcode-linux-x86_64.tar.gz","link_type":"package"}
+      {"name":"SHA256SUMS","url":"${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/jcode/${CI_COMMIT_TAG}/SHA256SUMS","link_type":"other"}
+      {"name":"SHA256SUMS.cose.sig","url":"${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/jcode/${CI_COMMIT_TAG}/SHA256SUMS.cose.sig","link_type":"other"}
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+-droidops\.[1-9][0-9]*$/ && $CI_COMMIT_REF_PROTECTED == "true"'
