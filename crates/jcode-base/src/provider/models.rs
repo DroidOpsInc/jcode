@@ -575,7 +575,28 @@ pub fn get_best_available_openai_model_for_scope(scope: &str) -> Option<String> 
         .collect();
     let candidates: Vec<&str> = models.iter().map(String::as_str).collect();
     crate::auth::lifecycle::preferred_model_for_provider("openai", &candidates)
-        .or_else(|| models.into_iter().next())
+        .or_else(|| best_fallback_agent_model(models))
+}
+
+/// When no curated flagship matches, never default to whatever sorts first:
+/// Codex catalogs also list internal models such as `codex-auto-review`.
+fn best_fallback_agent_model(models: Vec<String>) -> Option<String> {
+    models
+        .into_iter()
+        .find(|model| is_agent_model_for_failover(model, "openai"))
+}
+
+#[test]
+fn openai_fallback_skips_internal_catalog_models() {
+    let models = |m: &[&str]| m.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        best_fallback_agent_model(models(&["codex-auto-review", "gpt-6-luna"])).as_deref(),
+        Some("gpt-6-luna")
+    );
+    assert_eq!(
+        best_fallback_agent_model(models(&["codex-auto-review"])),
+        None
+    );
 }
 
 /// Return the context window size in tokens for a given model, if known.
@@ -942,6 +963,29 @@ mod catalog_ownership_tests {
             store.scopes["oauth::account"].observed_at_unix_secs,
             replacement.observed_at_unix_secs
         );
+    }
+
+    #[test]
+    fn anthropic_snapshot_records_model_specific_reasoning_efforts() {
+        let _home = CatalogTestHome::new();
+        let catalog = AnthropicModelCatalog {
+            available_models: ["claude-sonnet-4-6", "claude-opus-4-7", "claude-haiku-4-5"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Default::default()
+        };
+        persist_anthropic_model_catalog_for_scope("oauth::test", &catalog);
+        let store = load_persisted_model_catalog_store(ANTHROPIC_MODEL_CATALOG_CACHE_FILE).unwrap();
+        let efforts = &store.scopes["oauth::test"].reasoning_efforts;
+        assert_eq!(
+            efforts["claude-sonnet-4-6"],
+            ["none", "low", "medium", "high", "max"]
+        );
+        assert_eq!(
+            efforts["claude-opus-4-7"],
+            ["none", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert!(!efforts.contains_key("claude-haiku-4-5"));
     }
 
     #[test]

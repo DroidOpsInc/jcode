@@ -146,7 +146,7 @@ pub fn run_menubar_command(once: bool, json: bool) -> Result<()> {
 #[cfg(target_os = "macos")]
 pub fn ensure_menubar_helper_running() {
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     // Allow users to opt out entirely.
     if jcode_env::var_os("JCODE_NO_MENUBAR").is_some() || !menubar_enabled_in_config() {
@@ -164,14 +164,8 @@ pub fn ensure_menubar_helper_running() {
     };
     let pid_path = dir.join("menubar.pid");
 
-    // If a recorded helper PID is still alive, do nothing.
-    if let Ok(raw) = std::fs::read_to_string(&pid_path)
-        && let Ok(pid) = raw.trim().parse::<u32>()
-        && crate::platform::is_process_running(pid)
-    {
-        return;
-    }
-
+    // Keep writing the PID for older clients, but never trust it as proof
+    // of a live helper: macOS can reuse it after a restart or OS update.
     // Legacy helpers: older jcode builds anchored the singleton lock to
     // `$HOME`/`$JCODE_HOME`, so a helper started under an overridden HOME holds
     // a different lock and pid file than ours. Another process's environment is
@@ -198,10 +192,7 @@ pub fn ensure_menubar_helper_running() {
     // Detach from the parent's process group so the helper outlives this session.
     // SAFETY: the hook only calls the async-signal-safe setsid wrapper.
     unsafe {
-        command.pre_exec(|| {
-            let _ = jcode_sys::setsid();
-            Ok(())
-        });
+        command.pre_exec(jcode_sys::setsid);
     }
 
     if let Ok(child) = command.spawn() {
@@ -330,7 +321,7 @@ fn env_truthy(key: &str) -> bool {
 /// - A `$HOME` that differs from the passwd home is a sandbox (a process with a
 ///   foreign HOME must not own the user's menu bar).
 /// - No override (or an override equal to the real home) is the real user.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 fn is_menubar_sandbox(
     test_session: bool,
     temp_server: bool,
@@ -418,8 +409,6 @@ mod macos {
     /// back to `Some` so a transient filesystem issue never permanently hides
     /// the indicator.
     fn acquire_singleton_lock() -> Option<SingletonLock> {
-        use std::os::unix::io::AsRawFd;
-
         let dir = super::global_menubar_dir()?;
         let lock_path = dir.join("menubar.lock");
         let file = match std::fs::OpenOptions::new()
@@ -531,7 +520,7 @@ mod macos {
             return;
         }
 
-        // Enforce a single live menu bar helper. The pid-file fast path in
+        // Enforce a single live menu bar helper. The process check in
         // `ensure_menubar_helper_running` is best-effort and can race or be
         // bypassed entirely (e.g. a self-dev `target/.../jcode` and the
         // installed `~/.local/bin/jcode` both spawn helpers, or a reload

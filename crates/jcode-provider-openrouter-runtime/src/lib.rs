@@ -575,30 +575,11 @@ fn finish_profile_catalog_refresh(profile_id: &str) {
     }
 }
 
-/// Exponential backoff for repeatedly failing catalog refreshes: 60s, 2m, 4m,
-/// ... capped at one hour. A single success resets the profile to the base
-/// retry interval.
-fn profile_catalog_retry_delay_secs(consecutive_failures: u32) -> u64 {
-    const MAX_RETRY_SECS: u64 = 60 * 60;
-    MODEL_CATALOG_REFRESH_RETRY_SECS
-        .saturating_mul(1u64 << consecutive_failures.min(8))
-        .min(MAX_RETRY_SECS)
-}
-
-fn finish_profile_catalog_refresh_with_outcome(profile_id: &str, succeeded: bool) {
-    if let Ok(mut state) = global_profile_catalog_refresh().lock() {
-        state.in_flight.remove(profile_id);
-        if succeeded {
-            state.consecutive_failures.remove(profile_id);
-        } else {
-            let entry = state
-                .consecutive_failures
-                .entry(profile_id.to_string())
-                .or_insert(0);
-            *entry = entry.saturating_add(1);
-        }
-    }
-}
+#[path = "catalog_retry.rs"]
+mod catalog_retry;
+use catalog_retry::{
+    finish_profile_catalog_refresh_with_outcome, profile_catalog_retry_delay_secs,
+};
 
 pub fn maybe_schedule_openai_compatible_profile_catalog_refresh(
     profile: jcode_base::provider_catalog::OpenAiCompatibleProfile,
@@ -973,6 +954,14 @@ impl OpenRouterProvider {
         self.model_reasoning_config().and_then(|config| config.0)
     }
 
+    fn configured_compat_effort() -> &'static str {
+        jcode_base::config::config()
+            .provider
+            .openai_reasoning_effort
+            .as_deref()
+            .unwrap_or("low")
+    }
+
     fn configured_effort_for_model(&self) -> Option<String> {
         self.model_reasoning_config()
             .and_then(|config| config.1.clone())
@@ -980,10 +969,7 @@ impl OpenRouterProvider {
                 if self.builtin_azure {
                     jcode_base::auth::azure::load_reasoning_effort()
                 } else {
-                    jcode_base::config::config()
-                        .provider
-                        .openai_reasoning_effort
-                        .clone()
+                    Some(Self::configured_compat_effort().into())
                 }
             })
             .and_then(|effort| self.normalize_reasoning_effort_for_self(&effort))
@@ -1022,17 +1008,12 @@ impl OpenRouterProvider {
         if !supported {
             return None;
         }
-        jcode_base::config::config()
-            .provider
-            .openai_reasoning_effort
-            .as_deref()
-            .and_then(|effort| {
-                if Self::profile_supports_openai_reasoning_effort(profile_id) {
-                    Self::normalize_openai_reasoning_effort(effort)
-                } else {
-                    Self::normalize_reasoning_effort(effort)
-                }
-            })
+        let effort = Self::configured_compat_effort();
+        if Self::profile_supports_openai_reasoning_effort(profile_id) {
+            Self::normalize_openai_reasoning_effort(effort)
+        } else {
+            Self::normalize_reasoning_effort(effort)
+        }
     }
 
     fn profile_rejects_image_input(profile_id: Option<&str>) -> bool {

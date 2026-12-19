@@ -5,20 +5,22 @@
 //! from another tool's login, type a different one, or continue with Google in
 //! the browser. A six-digit code proves the email, the backend creates the
 //! account on first verify, and the account starts with the free monthly
-//! serverless hours. Tools still run on the user's own computer by default.
+//! serverless session hours. Local sessions remain unrestricted. Tools still
+//! run on the user's own computer by default.
 //!
-//! Skipping is allowed but labelled "not recommended". The choice is saved to
+//! There is no skip or local-only path on this page. The choice is saved to
 //! `features.serverless` so the page never shows again. Rehearsals
 //! (`--onboarding-sim`, Alt+5) never send email, call the account API, or save.
 
 use super::App;
 use super::onboarding_flow::OnboardingPhase;
+use crate::serverless::gateway::client_view::Choice;
 use crossterm::event::KeyCode;
 use std::sync::{Arc, Mutex};
 
 /// Free serverless session hours every account gets per month. Shown on the
 /// page. Metering is enforced server side.
-pub(crate) const SERVERLESS_FREE_HOURS_PER_MONTH: u32 = 10;
+pub(crate) const SERVERLESS_FREE_HOURS_PER_MONTH: u32 = 50;
 
 /// What a background account request reported back.
 #[derive(Debug, Clone)]
@@ -26,7 +28,10 @@ pub(crate) enum ServerlessAsync {
     /// The sign-in email was sent.
     CodeSent(crate::account_login::EmailLogin),
     /// The account is created/signed in and its key is saved.
-    SignedIn { email: String },
+    SignedIn {
+        email: String,
+        account_id: Option<String>,
+    },
     /// The typed code was wrong.
     BadCode { attempts_remaining: Option<u32> },
     /// The code expired or was used up. Back to email entry.
@@ -37,9 +42,29 @@ pub(crate) enum ServerlessAsync {
 
 /// Result slot a background task fills and the tick drains.
 #[derive(Clone, Default)]
-pub(crate) struct AsyncSlot(Arc<Mutex<Option<ServerlessAsync>>>);
+pub(crate) struct AsyncSlot(
+    Arc<Mutex<Option<ServerlessAsync>>>,
+    Arc<Mutex<Option<tokio::task::AbortHandle>>>,
+);
 
 impl AsyncSlot {
+    fn cancel(&mut self) {
+        if let Some(task) = self.1.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            task.abort();
+        }
+        *self = Self::default();
+    }
+
+    fn spawn<F>(&self, handle: &tokio::runtime::Handle, fut: F)
+    where
+        F: std::future::Future<Output = ServerlessAsync> + Send + 'static,
+    {
+        let slot = self.clone();
+        let task = handle.spawn(async move {
+            slot.put(fut.await);
+        });
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = Some(task.abort_handle());
+    }
     fn put(&self, value: ServerlessAsync) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = Some(value);
@@ -75,8 +100,6 @@ pub(crate) enum ServerlessOption {
     OtherEmail,
     /// Sign in with Google in the browser (device approval page).
     Google,
-    /// Keep sessions local only.
-    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +148,6 @@ impl ServerlessPage {
             options.push(ServerlessOption::OtherEmail);
             options.push(ServerlessOption::Google);
         }
-        options.push(ServerlessOption::Skip);
         Self {
             step: ServerlessStep::Choose,
             options,
@@ -167,11 +189,6 @@ impl ServerlessPage {
                     ServerlessOption::Google => {
                         ("Continue with Google".into(), "opens browser".into(), false)
                     }
-                    ServerlessOption::Skip => (
-                        "No, keep everything local".into(),
-                        "(not recommended)".into(),
-                        true,
-                    ),
                 })
                 .collect(),
             cursor: self.cursor,
@@ -224,27 +241,23 @@ impl App {
     }
 
     /// Leave the page and continue onboarding.
-    fn onboarding_finish_serverless(&mut self, enabled: bool, email: Option<String>) {
+    fn onboarding_finish_serverless(&mut self, email: String, account_id: Option<String>) {
         if self.onboarding_sim_active() {
-            self.set_status_notice(format!(
-                "Serverless {} (rehearsal, not saved)",
-                if enabled { "on" } else { "off" }
-            ));
+            self.set_status_notice("Serverless on (rehearsal, not saved)");
         } else {
             let mut config = crate::config::Config::load();
-            config.features.serverless = Some(enabled);
+            config.features.serverless = Some(true);
             if let Err(err) = config.save() {
                 crate::logging::warn(&format!("failed to save serverless choice: {err}"));
-            }
-            self.set_status_notice(match (enabled, email) {
-                (true, Some(email)) => format!(
-                    "Serverless on for {email}: {SERVERLESS_FREE_HOURS_PER_MONTH} free hours/month. Takes effect next launch."
-                ),
-                (true, None) => "Serverless on. Takes effect next launch.".to_string(),
-                (false, _) => {
-                    "Serverless off. Turn it on later with JCODE_SERVERLESS=1".to_string()
+                self.set_status_notice("Signed in, but could not save serverless mode. Use jcode --serverless on the next launch.");
+            } else {
+                if let Some(account_id) = account_id {
+                    self.stage_setup_for_hosted_launch(&account_id);
                 }
-            });
+                self.set_status_notice(format!(
+                    "Serverless on for {email}: the serverless runtime is free. Local sessions remain unrestricted. Takes effect next launch."
+                ));
+            }
         }
         self.set_onboarding_phase(OnboardingPhase::ModelSelect);
         self.onboarding_after_model_select();
@@ -260,9 +273,12 @@ impl App {
             // Only Esc works while a request is in flight.
             if code == KeyCode::Esc {
                 page.busy = false;
-                page.slot = AsyncSlot::default();
+                page.slot.cancel();
+                page.login = None;
+                page.input.clear();
                 page.step = ServerlessStep::Choose;
                 page.error = None;
+                self.note_setup_choice(Choice::ServerlessBack);
             }
             return true;
         }
@@ -275,22 +291,32 @@ impl App {
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab | KeyCode::Right => {
                     page.cursor = (page.cursor + 1) % page.options.len();
                 }
-                KeyCode::Esc => self.onboarding_finish_serverless(false, None),
+                // No skip path: the account chooser requires a choice.
                 KeyCode::Enter | KeyCode::Char(' ') => {
                     page.error = None;
                     match page.current().clone() {
                         ServerlessOption::Email { email, .. } => {
+                            self.note_setup_choice(Choice::ServerlessDetectedEmail);
                             self.serverless_sign_in_detected(email, sim)
                         }
                         ServerlessOption::UseAccount { email } => {
-                            self.onboarding_finish_serverless(true, Some(email))
+                            self.note_setup_choice(Choice::ServerlessUseAccount);
+                            let account_id =
+                                crate::provider_catalog::load_env_value_from_env_or_config(
+                                    crate::subscription_catalog::JCODE_ACCOUNT_ID_ENV,
+                                    crate::subscription_catalog::JCODE_ENV_FILE,
+                                );
+                            self.onboarding_finish_serverless(email, account_id)
                         }
                         ServerlessOption::OtherEmail => {
                             page.step = ServerlessStep::EnterEmail;
                             page.input.clear();
+                            self.note_setup_choice(Choice::ServerlessOtherEmail);
                         }
-                        ServerlessOption::Google => self.serverless_start_browser(sim),
-                        ServerlessOption::Skip => self.onboarding_finish_serverless(false, None),
+                        ServerlessOption::Google => {
+                            self.note_setup_choice(Choice::ServerlessGoogle);
+                            self.serverless_start_browser(sim);
+                        }
                     }
                 }
                 _ => {}
@@ -299,6 +325,7 @@ impl App {
                 KeyCode::Esc => {
                     page.step = ServerlessStep::Choose;
                     page.error = None;
+                    self.note_setup_choice(Choice::ServerlessBack);
                 }
                 KeyCode::Backspace => {
                     page.input.pop();
@@ -321,11 +348,12 @@ impl App {
                     page.step = ServerlessStep::Choose;
                     page.error = None;
                     page.login = None;
+                    self.note_setup_choice(Choice::ServerlessBack);
                 }
                 KeyCode::Backspace => {
                     page.input.pop();
                 }
-                KeyCode::Char(c) if c.is_ascii_digit() && page.input.len() < 12 => {
+                KeyCode::Char(c) if c.is_ascii_digit() && page.input.len() < 6 => {
                     page.input.push(c);
                     if page.input.len() == 6 {
                         self.serverless_verify_code(sim);
@@ -337,6 +365,7 @@ impl App {
             ServerlessStep::Browser => {
                 if code == KeyCode::Esc {
                     page.step = ServerlessStep::Choose;
+                    self.note_setup_choice(Choice::ServerlessBack);
                 }
             }
         }
@@ -355,19 +384,18 @@ impl App {
             return;
         };
         page.busy = true;
-        let slot = page.slot.clone();
-        handle.spawn(async move {
-            slot.put(fut.await);
-        });
+        page.error = None;
+        page.slot.spawn(&handle, fut);
     }
 
     fn serverless_send_code(&mut self, email: String, sim: bool) {
         if let Some(page) = self.serverless_page_mut() {
-            page.input.clear();
-            page.step = ServerlessStep::EnterCode {
-                email: email.clone(),
-            };
+            // Keep the email and its retry action until delivery is confirmed.
             if sim {
+                page.input.clear();
+                page.step = ServerlessStep::EnterCode {
+                    email: email.clone(),
+                };
                 page.error = Some("Rehearsal: no email sent. Type any 6 digits.".to_string());
                 return;
             }
@@ -392,7 +420,10 @@ impl App {
             // signed straight in when a local login can prove this email.
             if crate::account_login::has_local_identity_for(&email) {
                 if let Some(page) = self.serverless_page_mut() {
-                    page.slot.put(ServerlessAsync::SignedIn { email });
+                    page.slot.put(ServerlessAsync::SignedIn {
+                        email,
+                        account_id: None,
+                    });
                 }
             } else {
                 self.serverless_send_code(email, sim);
@@ -407,6 +438,7 @@ impl App {
                 return match crate::account_login::save(&approved) {
                     Ok(()) => ServerlessAsync::SignedIn {
                         email: approved.email,
+                        account_id: Some(approved.account_id),
                     },
                     Err(err) => ServerlessAsync::Failed(err.to_string()),
                 };
@@ -433,7 +465,10 @@ impl App {
                 ServerlessStep::EnterCode { email } => email.clone(),
                 _ => String::new(),
             };
-            page.slot.put(ServerlessAsync::SignedIn { email });
+            page.slot.put(ServerlessAsync::SignedIn {
+                email,
+                account_id: None,
+            });
             return;
         }
         let Some(LoginHandle(login)) = page.login.clone() else {
@@ -448,6 +483,7 @@ impl App {
                     match crate::account_login::save(&approved) {
                         Ok(()) => ServerlessAsync::SignedIn {
                             email: approved.email,
+                            account_id: Some(approved.account_id),
                         },
                         Err(err) => ServerlessAsync::Failed(err.to_string()),
                     }
@@ -467,6 +503,7 @@ impl App {
             if sim {
                 page.slot.put(ServerlessAsync::SignedIn {
                     email: "you@gmail.com".to_string(),
+                    account_id: None,
                 });
                 return;
             }
@@ -477,7 +514,11 @@ impl App {
                 Ok(flow) => flow,
                 Err(err) => return ServerlessAsync::Failed(err.to_string()),
             };
-            App::open_auth_browser(flow.auth_url());
+            if !App::open_auth_browser(flow.auth_url()) {
+                return ServerlessAsync::Failed(
+                    "Could not open the browser. Try again or sign in by email.".into(),
+                );
+            }
             loop {
                 if flow.is_expired() {
                     return ServerlessAsync::Failed("Browser sign-in timed out.".to_string());
@@ -488,6 +529,7 @@ impl App {
                         return match crate::account_login::save(&approved) {
                             Ok(()) => ServerlessAsync::SignedIn {
                                 email: approved.email,
+                                account_id: Some(approved.account_id),
                             },
                             Err(err) => ServerlessAsync::Failed(err.to_string()),
                         };
@@ -528,8 +570,8 @@ impl App {
                 page.login = Some(LoginHandle(login));
                 page.error = None;
             }
-            ServerlessAsync::SignedIn { email } => {
-                self.onboarding_finish_serverless(true, Some(email));
+            ServerlessAsync::SignedIn { email, account_id } => {
+                self.onboarding_finish_serverless(email, account_id);
             }
             ServerlessAsync::BadCode { attempts_remaining } => {
                 page.input.clear();
@@ -552,5 +594,71 @@ impl App {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SERVERLESS_FREE_HOURS_PER_MONTH;
+
+    #[test]
+    fn failed_email_start_preserves_address_and_retry_screen() {
+        use super::{OnboardingPhase, ServerlessPage, ServerlessStep};
+        use crate::tui::app::onboarding_flow::OnboardingFlow;
+        let mut app = crate::tui::app::tests::create_test_app();
+        let mut page = ServerlessPage::new(None, vec![]);
+        page.step = ServerlessStep::EnterEmail;
+        page.input = "me@example.test".into();
+        let mut flow = OnboardingFlow::begin();
+        flow.phase = OnboardingPhase::Serverless { page };
+        app.onboarding_flow = Some(flow);
+        // No runtime on this thread: the request cannot start, no email is sent.
+        app.serverless_send_code("me@example.test".into(), false);
+        let page = app.serverless_page_mut().unwrap();
+        assert!(page.error.is_some());
+        assert_eq!(page.step, ServerlessStep::EnterEmail);
+        assert_eq!(page.input, "me@example.test");
+        assert!(!page.busy);
+    }
+
+    #[tokio::test]
+    async fn cancelled_signup_drops_pending_request_before_it_can_finish() {
+        let mut slot = super::AsyncSlot::default();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        slot.spawn(&tokio::runtime::Handle::current(), async move {
+            rx.await.unwrap();
+            super::ServerlessAsync::SignedIn {
+                email: "unexpected".into(),
+                account_id: None,
+            }
+        });
+        tokio::task::yield_now().await;
+        slot.cancel();
+        tokio::task::yield_now().await;
+        assert!(tx.send(()).is_err());
+        assert!(slot.take().is_none());
+    }
+
+    #[test]
+    fn serverless_free_allowance_is_fifty_session_hours_per_month() {
+        assert_eq!(SERVERLESS_FREE_HOURS_PER_MONTH, 50);
+    }
+}
+
+#[cfg(test)]
+mod no_skip_tests {
+    use super::*;
+
+    #[test]
+    fn account_chooser_has_no_local_only_option() {
+        for signed_in in [None, Some("a@b.c".to_string())] {
+            let page = ServerlessPage::new(signed_in, vec![("x@y.z".into(), "git".into())]);
+            assert!(
+                page.view()
+                    .options
+                    .iter()
+                    .all(|(label, _, skip)| { !skip && !label.to_lowercase().contains("local") })
+            );
+        }
     }
 }

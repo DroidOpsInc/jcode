@@ -45,29 +45,6 @@ pub fn run() -> anyhow::Result<()> {
     Err(anyhow::anyhow!("failed to resume after hibernation: {err}"))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn hibernate_waiter_preserves_runtime_mode() {
-        let command = super::waiter_command("hibernate-session").unwrap();
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy())
-            .collect();
-        assert!(
-            args.windows(2)
-                .any(|pair| pair == ["--resume", "hibernate-session"])
-        );
-        assert!(
-            args.iter()
-                .any(|arg| arg == crate::serverless_client::reexec_runtime_arg())
-        );
-        assert!(command.get_envs().any(|(key, value)| {
-            key == super::WAIT_ENV && value == Some(std::ffi::OsStr::new("1"))
-        }));
-    }
-}
-
 fn draw_notice() {
     use std::io::Write as _;
     let rows = crossterm::terminal::size()
@@ -99,10 +76,37 @@ fn wait_for_input() {
         }
         // Drop the rest of an escape sequence so it is not typed into the draft.
         std::thread::sleep(std::time::Duration::from_millis(30));
-        let _ = jcode_sys::tcflush_input(std::io::stdin());
+        if let Err(error) = jcode_sys::tcflush_input(std::io::stdin()) {
+            crate::logging::debug(&format!(
+                "Could not drain terminal input after wake: {error}"
+            ));
+        }
     }
     #[cfg(not(unix))]
     {
         let _ = crossterm::event::read();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hibernate_waiter_preserves_runtime_mode() {
+        let command = super::waiter_command("hibernate-session").unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--resume", "hibernate-session"])
+        );
+        assert!(
+            args.iter()
+                .any(|arg| arg == crate::serverless_client::reexec_runtime_arg())
+        );
+        assert!(command.get_envs().any(|(key, value)| {
+            key == super::WAIT_ENV && value == Some(std::ffi::OsStr::new("1"))
+        }));
     }
 }

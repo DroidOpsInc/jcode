@@ -321,10 +321,9 @@ mod rate_limit_parse;
 pub(super) use rate_limit_parse::{MAX_TURN_HOLD_SECS, parse_rate_limit_error};
 
 pub(super) fn is_context_limit_error(error: &str) -> bool {
-    if crate::provider::openai_request::is_openai_encrypted_content_too_large_error(error) {
-        return true;
-    }
-    crate::compaction::is_context_limit_error(error)
+    crate::network_retry::hosted_turn_stop(error).is_none()
+        && (crate::provider::openai_request::is_openai_encrypted_content_too_large_error(error)
+            || crate::compaction::is_context_limit_error(error))
 }
 
 /// Whether `error` is a provider HTTP 413 "request too large" / payload-size
@@ -332,7 +331,8 @@ pub(super) fn is_context_limit_error(error: &str) -> bool {
 /// the serialized request body size (dominated by inline base64 images), so it
 /// is recovered by stripping oversized images rather than by token compaction.
 pub(super) fn is_request_payload_too_large_error(error: &str) -> bool {
-    crate::compaction::is_request_payload_too_large_error(error)
+    crate::network_retry::hosted_turn_stop(error).is_none()
+        && crate::compaction::is_request_payload_too_large_error(error)
 }
 
 /// Parse a clock time like "5am" or "12:30pm" and return duration until that time
@@ -485,107 +485,9 @@ fn run_copy_chain(
 }
 
 #[cfg(test)]
-mod copy_chain_tests {
-    use super::run_copy_chain;
-    use std::cell::RefCell;
+#[path = "copy_chain_tests.rs"]
+mod copy_chain_tests;
 
-    /// Records the order in which the clipboard writers are invoked, so the
-    /// ordering contract of [`run_copy_chain`] is pinned by tests: a
-    /// regression that writes the server-side clipboard before OSC 52 in an
-    /// SSH session (the original bug) fails here.
-    struct OrderLog(RefCell<Vec<&'static str>>);
-
-    impl OrderLog {
-        fn writer(&self, label: &'static str, succeeds: bool) -> impl FnMut() -> bool + '_ {
-            let log = &self.0;
-            move || {
-                log.borrow_mut().push(label);
-                succeeds
-            }
-        }
-
-        fn events(&self) -> Vec<&'static str> {
-            self.0.borrow().clone()
-        }
-    }
-
-    #[test]
-    fn ssh_session_writes_osc52_first_then_local() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(run_copy_chain(
-            true,
-            log.writer("osc52", true),
-            log.writer("local", true),
-        ));
-        assert_eq!(log.events(), ["osc52", "local"]);
-    }
-
-    #[test]
-    fn ssh_session_still_writes_local_when_osc52_fails() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(run_copy_chain(
-            true,
-            log.writer("osc52", false),
-            log.writer("local", true),
-        ));
-        assert_eq!(log.events(), ["osc52", "local"]);
-    }
-
-    #[test]
-    fn ssh_session_reports_failure_when_both_writers_fail() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(!run_copy_chain(
-            true,
-            log.writer("osc52", false),
-            log.writer("local", false),
-        ));
-        assert_eq!(log.events(), ["osc52", "local"]);
-    }
-
-    #[test]
-    fn local_session_prefers_native_clipboard_and_skips_osc52() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(run_copy_chain(
-            false,
-            log.writer("osc52", true),
-            log.writer("local", true),
-        ));
-        // A working native clipboard must not emit terminal escape sequences.
-        assert_eq!(log.events(), ["local"]);
-    }
-
-    #[test]
-    fn local_session_falls_back_to_osc52_when_native_fails() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(run_copy_chain(
-            false,
-            log.writer("osc52", true),
-            log.writer("local", false),
-        ));
-        assert_eq!(log.events(), ["local", "osc52"]);
-    }
-
-    #[test]
-    fn local_session_reports_failure_when_both_writers_fail() {
-        let log = OrderLog(RefCell::new(Vec::new()));
-        assert!(!run_copy_chain(
-            false,
-            log.writer("osc52", false),
-            log.writer("local", false),
-        ));
-        assert_eq!(log.events(), ["local", "osc52"]);
-    }
-}
-
-/// Fill the *local* (server-side) clipboard using the platform-native chain.
-///
-/// - Windows: Win32 via arboard, which is authoritative there (issue #497).
-/// - macOS: NSPasteboard via arboard, with pbcopy as a belt-and-braces
-///   fallback (Terminal.app ignores OSC 52, so the native path must win
-///   locally).
-/// - Linux: wl-copy (Wayland), then xclip/xsel (X11, which fork and keep
-///   owning the selection unlike arboard, whose X11 backend reverts the
-///   selection on drop - issue #684), then arboard.
 #[cfg(not(test))]
 fn copy_to_local_clipboard(text: &str) -> bool {
     #[cfg(windows)]
@@ -727,6 +629,7 @@ fn effort_display_label_with_root<'a>(effort: &'a str, root: Option<&str>) -> &'
     match effort {
         "swarm" => swarm_label!("Swarm", "parallel agents"),
         "max" => "Max",
+        "persistent" => "Persistent (up to 24h)",
         "xhigh" => "xHigh",
         "high" => "High",
         "medium" => "Medium",
@@ -881,28 +784,7 @@ pub(super) fn account_switch_notice(provider: &str, label: &str) -> String {
     )
 }
 
-pub(super) fn mask_email(email: &str) -> String {
-    let trimmed = email.trim();
-    let Some((local, domain)) = trimmed.split_once('@') else {
-        return trimmed.to_string();
-    };
-
-    if local.is_empty() {
-        return format!("***@{}", domain);
-    }
-
-    let mut chars = local.chars();
-    let first = chars.next().unwrap_or('*');
-    let last = chars.last().unwrap_or(first);
-
-    let masked_local = if local.chars().count() <= 2 {
-        format!("{}*", first)
-    } else {
-        format!("{}***{}", first, last)
-    };
-
-    format!("{}@{}", masked_local, domain)
-}
+pub(super) use crate::auth::account_store::mask_email;
 
 /// Spawn a new terminal window that resumes a jcode session.
 /// Returns Ok(true) if a terminal was successfully launched, Ok(false) if no terminal found.

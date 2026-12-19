@@ -48,6 +48,12 @@ pub struct SubscriptionCapabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SubscriptionMe {
+    #[serde(default)]
+    pub account_created_at_unix_s: Option<u64>,
+    /// Explicit serverless entitlement from the authenticated account service.
+    /// Never derive runtime hours from an inference spending cap or local tier.
+    #[serde(default)]
+    pub serverless: Option<ServerlessAllowance>,
     /// Older servers advertise no optional capabilities.
     #[serde(default)]
     pub capabilities: SubscriptionCapabilities,
@@ -65,6 +71,11 @@ pub struct SubscriptionMe {
     /// Absent on older gateways or when the account is not entitled.
     #[serde(default)]
     pub jev_usage: Option<JevUsage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerlessAllowance {
+    pub limit_seconds: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

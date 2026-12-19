@@ -222,11 +222,33 @@ impl Drop for FulfillProcessGroup {
     fn drop(&mut self) {
         // The CLI and its SSH transport are isolated in this group. Cancel all
         // descendants too, including when this future is aborted on a switch.
-        let _ = jcode_sys::kill(-(self.0 as i32), libc::SIGKILL);
+        if let Err(error) = jcode_sys::kill(-(self.0 as i32), libc::SIGKILL)
+            && error.raw_os_error() != Some(libc::ESRCH)
+        {
+            crate::logging::warn(&format!(
+                "Failed to stop resource callback process group: {error}"
+            ));
+        }
     }
 }
 
 impl App {
+    // A Jarvis mode change replaces the whole session overlay. Preserve a live
+    // resource grant without refreshing or extending it.
+    pub(super) fn active_cloud_tools(&self) -> SessionToolConfig {
+        let session = self.remote_session_id.as_deref();
+        if self
+            .cloud_environment
+            .grant
+            .as_ref()
+            .is_some_and(|g| g.allows(session, &g.session))
+        {
+            configuration()
+        } else {
+            SessionToolConfig::default()
+        }
+    }
+
     pub(super) fn cloud_environment_idle_clear_due(&self) -> bool {
         !self.is_processing
             && self.cloud_environment.grant.as_ref().is_some_and(|grant| {
