@@ -22,7 +22,7 @@ jobs:
     if: github.repository == '1jehuang/jcode'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Count downloads across all releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

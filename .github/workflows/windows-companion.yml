@@ -56,7 +56,7 @@ jobs:
           - target: aarch64-pc-windows-msvc
             arch: amd64_arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}

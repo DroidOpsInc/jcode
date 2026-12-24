@@ -45,7 +45,7 @@ jobs:
       # companion workflow, disable alpha.17's Windows measurement allocation.
       JUSTRUST_DISABLE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
