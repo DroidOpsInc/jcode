@@ -144,7 +144,7 @@ jobs:
   sign-macos:
     needs: [producer, native-verify]
     if: inputs.sign_macos && inputs.lane == 'macos-arm64' && github.repository == '1jehuang/jcode' && github.ref == 'refs/heads/master'
-    runs-on: macos-15
+    runs-on: macos-26
     # Configure required reviewers AND deployment branch restriction to master.
     environment: native-handoff-signing
     timeout-minutes: 30
