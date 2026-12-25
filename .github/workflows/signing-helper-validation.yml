@@ -46,7 +46,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           TRUSTED_SHA256: ${{ steps.fixture.outputs.sha256 }}
         run: bash scripts/check_signing_helper_macos.sh sign
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: signing-helper-receipt-${{ github.run_attempt }}
           path: signing-helper-validation/receipt.json
