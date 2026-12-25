@@ -201,7 +201,7 @@ jobs:
       - name: Verify locked source
         shell: bash
         run: git diff --exit-code -- Cargo.lock
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: preview-${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}.tar.gz
@@ -218,7 +218,7 @@ jobs:
           persist-credentials: false
       # Consume the same immutable upload as publish, never rebuild or repackage.
       # No hosted credentials enter this job.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: preview-jcode-linux-aarch64
           path: dist
@@ -239,7 +239,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: preview-jcode-*
           merge-multiple: true

@@ -110,7 +110,7 @@ jobs:
           set -euo pipefail
           digest=$(python3 scripts/native_handoff.py seal --lane "$LANE")
           echo "manifest_digest=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: upload
         with:
           name: native-handoff-${{ inputs.lane }}-${{ github.run_attempt }}
@@ -127,7 +127,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.producer.outputs.artifact_id }}
           path: handoff
@@ -153,7 +153,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.producer.outputs.artifact_id }}
           path: handoff
@@ -171,7 +171,7 @@ jobs:
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
         run: bash scripts/sign_native_handoff_macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: signed-native-handoff-macos-arm64-${{ github.run_attempt }}
           path: signed-handoff/
