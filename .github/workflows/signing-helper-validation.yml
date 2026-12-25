@@ -13,11 +13,11 @@ jobs:
     environment: native-handoff-signing
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: 1jehuang/justrust
           ref: 17c344f2e83f836598b82715950497c0879aa713

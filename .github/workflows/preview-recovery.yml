@@ -31,7 +31,7 @@ jobs:
     steps:
       # Never execute a PR head, workflow_run artifact, or caller-controlled ref
       # with this token. Recovery only reads trusted default-branch source.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: master
           persist-credentials: false

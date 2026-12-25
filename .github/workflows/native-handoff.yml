@@ -37,7 +37,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       manifest_digest: ${{ steps.seal.outputs.manifest_digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -62,7 +62,7 @@ jobs:
       # the reviewed exact source instead of silently using a released old client.
       - name: Install bootstrap justrust
         run: bash scripts/install_justrust_ci.sh
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: 1jehuang/justrust
           ref: a7e7d02cbd50358d1aea056d3c17e5496586d62a
@@ -123,7 +123,7 @@ jobs:
     runs-on: ${{ inputs.lane == 'linux-arm64' && 'ubuntu-24.04-arm' || 'macos-15' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -149,7 +149,7 @@ jobs:
     environment: native-handoff-signing
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
