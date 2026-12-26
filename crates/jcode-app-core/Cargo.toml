@@ -36,7 +36,7 @@ toml = "0.8"
 # CLI
 
 # File operations
-similar = "2"            # diffing for edits
+similar = "3"            # diffing for edits
 
 # Utilities
 dirs = "5"               # home directory
