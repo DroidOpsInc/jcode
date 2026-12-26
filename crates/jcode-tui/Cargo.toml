@@ -48,7 +48,7 @@ anyhow = "1"
 libc = "0.2"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
-dirs = "5"
+dirs = "7"
 similar = "2"
 tempfile = "3"
 open = "5"

@@ -10,7 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 anyhow = "1"
-dirs = "5"
+dirs = "7"
 jcode-build-meta = { path = "../jcode-build-meta" }
 jcode-config-types = { path = "../jcode-config-types" }
 jcode-core = { path = "../jcode-core" }

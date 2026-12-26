@@ -9,7 +9,7 @@ name = "jcode_tui_visual_debug"
 path = "src/lib.rs"
 
 [dependencies]
-dirs = "5"
+dirs = "7"
 jcode-logging = { path = "../jcode-logging" }
 ratatui = "0.30"
 regex = "1"
