@@ -57,7 +57,7 @@ jcode-import-core = { path = "../jcode-import-core" }
 jcode-logging = { path = "../jcode-logging" }
 
 # OAuth
-base64 = "0.22"
+base64 = "0.23"
 sha2 = "0.10"
 jcode-transport = { path = "../jcode-transport" }
 rand = "0.9.3"

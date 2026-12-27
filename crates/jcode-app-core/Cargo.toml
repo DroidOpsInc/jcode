@@ -55,7 +55,7 @@ jcode-productivity-core = { path = "../jcode-productivity-core" }
 jcode-import-core = { path = "../jcode-import-core" }
 
 # OAuth
-base64 = "0.22"
+base64 = "0.23"
 sha2 = "0.10"
 rand = "0.9.3"
 url = "2"
