@@ -3647,7 +3647,7 @@ dependencies = [
 name = "jcode-agent-runtime"
 version = "0.1.0"
 dependencies = [
- "thiserror 1.0.69",
+ "thiserror 2.0.19",
  "tokio",
 ]
 
