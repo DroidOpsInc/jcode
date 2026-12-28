@@ -155,7 +155,7 @@ tokio-tungstenite = { version = "0.24", default-features = false, features = ["c
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4"] }
-toml = "0.8"
+toml = "1.0"
 
 # CLI
 clap = { version = "4", features = ["derive"] }

@@ -34,4 +34,4 @@ uuid = { version = "1", features = ["v4"] }
 jcode-base = { path = "../jcode-base", default-features = false, features = ["test-support"] }
 jcode-provider-metadata = { path = "../jcode-provider-metadata" }
 tempfile = "3"
-toml = "0.8"
+toml = "1.0"
