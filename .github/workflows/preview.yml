@@ -117,7 +117,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: matrix.hosted == true
         with:
-          toolchain: 1.99.0
+          toolchain: 1.100.1
       - name: Install pinned justrust
         if: matrix.hosted != true
         shell: bash

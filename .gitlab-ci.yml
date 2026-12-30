@@ -221,7 +221,7 @@ release-contract:
   # yq's own image (Alpine busybox: sh, tar, sha256sum): runner pods are not root, so packages
   # cannot be installed at run time (apk: "Unable to lock database", pipeline 203057).
   image:
-    name: ${IMAGE_REGISTRY}/dockerhub-proxy/mikefarah/yq:4.54.3
+    name: ${IMAGE_REGISTRY}/dockerhub-proxy/mikefarah/yq:4.55.1
     entrypoint: [""]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -298,7 +298,7 @@ release:sign:
 
 release:publish:
   stage: release-publish
-  image: ${IMAGE_REGISTRY}/dockerhub-proxy/curlimages/curl:8.23.0
+  image: ${IMAGE_REGISTRY}/dockerhub-proxy/curlimages/curl:8.24.0
   interruptible: false
   needs:
     - job: release:build

@@ -55,7 +55,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_native_handoff*.py'
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-10-08
+          toolchain: nightly-2026-12-23
           components: rust-src
           targets: ${{ inputs.lane == 'linux-arm64' && 'aarch64-unknown-linux-gnu' || 'aarch64-apple-darwin' }}
       # alpha.19 does NOT include the GNU ARM emulated-TLS contract. Bootstrap
